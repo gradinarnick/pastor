@@ -3,7 +3,7 @@ import {getApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,doc,collection,setDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
-import {makeNotion} from './notion.js?v=p4';
+import {makeNotion} from './notion.js?v=p3';
 const app=getApp(),auth=getAuth(app),fs=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -59,7 +59,7 @@ function seed(){
 function start(u){
   stop();user=u;col=collection(fs,'users',u.uid,'pastor');cfgRef=doc(fs,'users',u.uid,'pastorcfg','main');
   unsub.push(onSnapshot(cfgRef,s=>{D.cfg=Object.assign(defaultCfg(),s.exists()?s.data():{});applyDesign();if(!s.metadata.fromCache&&!D.cfg.seeded&&!seeded){seeded=true;seed()}draw()},err));
-  unsub.push(onSnapshot(col,s=>{s.docChanges().forEach(ch=>{const o={...ch.doc.data(),id:ch.doc.id};if(timers.has(o.id)&&D[o.kind]?.get(o.id)?.updatedAt>o.updatedAt)return;if(!D[o.kind])return;if(ch.type==='removed')D[o.kind].delete(o.id);else D[o.kind].set(o.id,o)});if(s.metadata.hasPendingWrites)return;if(N&&N.editing())return;clearTimeout(drawT);drawT=setTimeout(draw,150)},err));
+  unsub.push(onSnapshot(col,s=>{s.docChanges().forEach(ch=>{const o={...ch.doc.data(),id:ch.doc.id};if(timers.has(o.id)&&D[o.kind]?.get(o.id)?.updatedAt>o.updatedAt)return;if(!D[o.kind])return;if(o.icon&&/^(\/|http)/.test(o.icon))o.icon=/currency|money|cash/.test(o.icon)?'💰':/database|table/.test(o.icon)?'🗃':/calendar/.test(o.icon)?'📅':/book/.test(o.icon)?'📚':'📄';if(ch.type==='removed')D[o.kind].delete(o.id);else D[o.kind].set(o.id,o)});if(s.metadata.hasPendingWrites)return;if(N&&N.editing())return;clearTimeout(drawT);drawT=setTimeout(draw,150)},err));
 }
 function stop(){unsub.forEach(f=>f());unsub=[];for(const k of KINDS)if(D[k])D[k]=new Map();D.cfg=null}
 
