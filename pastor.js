@@ -3,6 +3,7 @@ import {getApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,doc,collection,setDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
+import {makeNotion} from './notion.js?v=p3';
 const app=getApp(),auth=getAuth(app),fs=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19,11 +20,12 @@ const fd=s=>{if(!s)return'';const d=new Date(s+'T00:00');return d.getDate()+' '+
 /* ---------- данные ---------- */
 const KINDS=['note','event','person','community','report','msg'];
 const D={note:new Map(),event:new Map(),person:new Map(),community:new Map(),report:new Map(),cfg:null};
-let user=null,col=null,cfgRef=null,unsub=[],seeded=false;
+let drawT,N=null;let user=null,col=null,cfgRef=null,unsub=[],seeded=false;
 const local=!1;
 const list=k=>[...D[k].values()].filter(x=>!x.deletedAt);
 const timers=new Map();
 function save(k,o){o.updatedAt=Date.now();o.kind=k;D[k].set(o.id,o);clearTimeout(timers.get(o.id));timers.set(o.id,setTimeout(()=>{if(col)setDoc(doc(col,o.id),JSON.parse(JSON.stringify(o))).catch(err)},400));draw()}
+function saveQuiet(k,o,keepTs){if(!keepTs)o.updatedAt=Date.now();o.updatedAt=o.updatedAt||Date.now();o.kind=k;D[k].set(o.id,o);clearTimeout(timers.get(o.id));const w=()=>col&&setDoc(doc(col,o.id),JSON.parse(JSON.stringify(o))).catch(err);if(keepTs)w();else timers.set(o.id,setTimeout(w,300))}
 function del(k,o){o.deletedAt=Date.now();save(k,o)}
 let cfgT;function saveCfg(){clearTimeout(cfgT);cfgT=setTimeout(()=>cfgRef&&setDoc(cfgRef,D.cfg).catch(err),400);applyDesign();draw()}
 function err(e){console.error(e);toast('Не сохранилось: '+(e.code||e.message))}
@@ -57,7 +59,7 @@ function seed(){
 function start(u){
   stop();user=u;col=collection(fs,'users',u.uid,'pastor');cfgRef=doc(fs,'users',u.uid,'pastorcfg','main');
   unsub.push(onSnapshot(cfgRef,s=>{D.cfg=Object.assign(defaultCfg(),s.exists()?s.data():{});applyDesign();if(!s.metadata.fromCache&&!D.cfg.seeded&&!seeded){seeded=true;seed()}draw()},err));
-  unsub.push(onSnapshot(col,s=>{s.docChanges().forEach(ch=>{const o={...ch.doc.data(),id:ch.doc.id};if(timers.has(o.id)&&D[o.kind]?.get(o.id)?.updatedAt>o.updatedAt)return;if(!D[o.kind])return;if(ch.type==='removed')D[o.kind].delete(o.id);else D[o.kind].set(o.id,o)});draw()},err));
+  unsub.push(onSnapshot(col,s=>{s.docChanges().forEach(ch=>{const o={...ch.doc.data(),id:ch.doc.id};if(timers.has(o.id)&&D[o.kind]?.get(o.id)?.updatedAt>o.updatedAt)return;if(!D[o.kind])return;if(ch.type==='removed')D[o.kind].delete(o.id);else D[o.kind].set(o.id,o)});if(s.metadata.hasPendingWrites)return;if(N&&N.editing())return;clearTimeout(drawT);drawT=setTimeout(draw,150)},err));
 }
 function stop(){unsub.forEach(f=>f());unsub=[];for(const k of KINDS)if(D[k])D[k]=new Map();D.cfg=null}
 
@@ -73,13 +75,13 @@ function go(m){mode=m;localStorage.setItem('pr-mode',m);document.body.classList.
 
 function shell(){if($('#pr'))return;const r=document.createElement('div');r.id='pr';r.innerHTML=`<nav id="prNav"></nav><main id="prMain"></main><div id="prModal" hidden></div>`;document.body.appendChild(r);
   const b=document.createElement('button');b.id='prBack';b.textContent='⛪';b.title='Разделы пастора';b.onclick=()=>go('home');document.body.appendChild(b);
-  r.addEventListener('click',onClick);r.addEventListener('input',onInput);r.addEventListener('change',onInput)}
+  r.addEventListener('click',onClick);r.addEventListener('keydown',e=>{if(mode==='notes')N.onKey(e)});r.addEventListener('dragstart',e=>mode==='notes'&&N.onDragStart(e));r.addEventListener('dragover',e=>mode==='notes'&&N.onDragOver(e));r.addEventListener('drop',e=>mode==='notes'&&N.onDrop(e));r.addEventListener('input',onInput);r.addEventListener('change',onInput)}
 function nav(){const mob=innerWidth<760;const main=mob?['home','tasks','cal','notes']:MODES.map(m=>m[0]);const items=MODES.filter(m=>main.includes(m[0]));
   $('#prNav').innerHTML=(mob?'':`<div class="prLogo">П</div>`)+items.map(([k,l,i])=>`<button class="${mode===k?'on':''}" data-go="${k}"><span>${i}</span><small>${l}</small></button>`).join('')+(mob?`<button data-go="more" class="${MODES.slice(4).some(m=>m[0]===mode)?'on':''}"><span>☰</span><small>Ещё</small></button>`:'')}
 
 function draw(){if(!user||!D.cfg){$('#pr')&&($('#pr').hidden=true);return}shell();$('#pr').hidden=false;document.body.classList.toggle('pr-tasks',mode==='tasks');nav();if(mode==='tasks')return;const m=$('#prMain');
-  m.innerHTML=({home:vHome,cal:vCal,notes:vNotes,church:vChurch,report:vReport,files:vFiles,ai:vAI,tg:vTg,set:vSet,more:vMore}[mode]||vHome)();
-  if(mode==='notes'&&sel.graph)graph();}
+  m.innerHTML=({home:vHome,cal:vCal,notes:()=>N.view(),church:vChurch,report:vReport,files:vFiles,ai:vAI,tg:vTg,set:vSet,more:vMore}[mode]||vHome)();
+  if(mode==='notes'&&N.S.graph)N.graph();}
 
 const head=(t,s,act='')=>`<header class="prH"><div><h1>${t}</h1>${s?`<p>${s}</p>`:''}</div><div class="prAct">${act}</div></header>`;
 const comName=id=>D.community.get(id)?.title||'';
@@ -177,7 +179,7 @@ function vAI(){return head('ИИ-помощник',D.cfg.aiKey?`Модель: ${
   `<div class="prChat">${chat.map(m=>`<div class="prMsg ${m.role}">${m.role==='assistant'?md(m.content):esc(m.content)}</div>`).join('')||`<div class="prHints">${['Составь план проповеди на 2Кор. 5:11–15','Напиши объявление о молодёжной встрече','Предложи программу семейной встречи за чашкой чая','Сделай из заметки «План РОСТ 2027» список задач'].map(h=>`<button class="prBtn ghost" data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>`}</div>
   <form class="prAsk" data-ask><textarea class="prIn" name="q" rows="2" placeholder="Спроси… (в ответ можно вставить заметки: напиши [[название]])"></textarea><button class="prBtn">Отправить</button></form>`}
 async function ask(q){const c=D.cfg;if(!c.aiKey){toast('Сначала вставь ключ API в «Дизайн»');go('set');return}
-  const ctx=linksOf(q).map(t=>noteBy(t)).filter(Boolean).map(n=>`### ${n.title}\n${n.body}`).join('\n\n');chat.push({role:'user',content:q});chat.push({role:'assistant',content:'…'});draw();
+  const ctx=linksOf(q).map(t=>noteBy(t)).filter(Boolean).map(n=>`### ${n.title}\n${n.body||JSON.stringify(n.blocks||[]).replace(/<[^>]+>/g,'').replace(/"(id|t)":"[^"]*",?/g,'')}`).join('\n\n');chat.push({role:'user',content:q});chat.push({role:'assistant',content:'…'});draw();
   const sys='Ты помощник адвентистского пастора. Отвечай по-русски, кратко и по делу.'+(ctx?'\n\nЗаметки пастора:\n'+ctx:'');
   try{let txt;if(c.aiProvider==='gemini'){const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${c.aiModel||'gemini-2.5-flash'}:generateContent?key=${encodeURIComponent(c.aiKey)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:chat.slice(0,-1).map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]}))})});const j=await r.json();txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('')||JSON.stringify(j.error||j)}
     else{const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':c.aiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:c.aiModel||'claude-sonnet-5-5',max_tokens:2000,system:sys,messages:chat.slice(0,-1).map(m=>({role:m.role,content:m.content}))})});const j=await r.json();txt=j.content?.map(p=>p.text).join('')||j.error?.message||'Ошибка'}
@@ -214,14 +216,14 @@ function personForm(p){const cs=list('community');const c=D.community.get(p.comm
   <textarea class="prIn" name="note" rows="3" placeholder="Заметки пастора">${esc(p.note||'')}</textarea><div class="prAct"><button class="prBtn">Сохранить</button><button type="button" class="prBtn ghost" data-visit="${p.id}">✔ Посетил сегодня</button>${D.person.has(p.id)?`<button type="button" class="prBtn ghost" data-delp="${p.id}">Удалить</button>`:''}</div></form>`)}
 
 /* ---------- события ---------- */
-async function onClick(e){const t=e.target.closest('[data-go],[data-new],[data-ev],[data-note],[data-wl],[data-com],[data-dept],[data-person],[data-day],[data-mon],[data-rmon],[data-x],[data-set],[data-hint],[data-delev],[data-delp],[data-visit],[data-repday],[data-tag]');if(!t)return;const d=t.dataset;
+async function onClick(e){if(mode==='notes'){if(e.target.closest('[data-handle]')){N.blockMenu(e.target.closest('[data-handle]'));return}if(await N.onClick(e))return}const t=e.target.closest('[data-go],[data-new],[data-ev],[data-note],[data-wl],[data-com],[data-dept],[data-person],[data-day],[data-mon],[data-rmon],[data-x],[data-set],[data-hint],[data-delev],[data-delp],[data-visit],[data-repday],[data-tag]');if(!t)return;const d=t.dataset;
   try{
   if(d.go){go(d.go);return}
   if(d.new==='event'){evForm({id:id(),title:'',date:d.d||sel.day||today(),time:'',type:'service',community:sel.com||''});return}
-  if(d.new==='note'){const n={id:id(),title:'Новая страница',body:'',parent:null,icon:'📄',order:Date.now(),files:[]};save('note',n);sel.note=n.id;sel.edit=true;go('notes');return}
+  if(d.new==='note'){const n=N.newPage(null);N.S.page=n.id;go('notes');return}
   if(d.new==='person'){personForm({id:id(),name:'',community:sel.com||list('community')[0]?.id,depts:sel.dept?[sel.dept]:[]});return}
   if(d.ev){const ev=D.event.get(d.ev);if(ev)evForm(ev);else{const g=gEvents.find(x=>x.id===d.ev);if(g?.link)open(g.link)}return}
-  if(d.note){sel.note=d.note;sel.graph=false;sel.edit=false;go('notes');return}
+  if(d.note){N.S.page=d.note;N.S.graph=false;go('notes');return}
   if(d.tag){sel.q='#'+d.tag;draw();return}
   if(d.wl!==undefined){let n=noteBy(d.wl);if(!n){n={id:id(),title:d.wl,body:'',parent:null,icon:'📄',order:Date.now(),files:[]};save('note',n);sel.edit=true}sel.note=n.id;draw();return}
   if(d.com!==undefined&&!t.closest('[data-x]')){sel.com=d.com;sel.dept='';go('church');return}
@@ -255,7 +257,7 @@ async function onClick(e){const t=e.target.closest('[data-go],[data-new],[data-e
   else if(x==='reseed'){D.cfg.seeded=false;seed()}
   }catch(er){toast(er.message)}}
 const getRep=()=>{const rid='rep_'+sel.month;let r=D.report.get(rid);if(!r){r={id:rid,month:sel.month,place:'',rows:{}}}r.rows=r.rows||{};return r};
-let inT;function onInput(e){const t=e.target,d=t.dataset;
+let inT;function onInput(e){const t=e.target,d=t.dataset;if(mode==='notes'){if(t.matches('[data-nq]')){N.S.q=t.value;clearTimeout(inT);inT=setTimeout(()=>{draw();const i=$('[data-nq]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250);return}if(e.type==='change'&&N.onTpl(t))return;if(N.onPropInput(t))return;if(e.type==='input'&&t.closest('#prEditor')){N.onInput(e);return}}
   if(d.q!==undefined){sel.q=t.value;clearTimeout(inT);inT=setTimeout(()=>{draw();const i=$('[data-q]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250);return}
   if(d.f){const n=D.note.get(sel.note);if(!n)return;n[d.f]=t.value;n.updatedAt=Date.now();D.note.set(n.id,n);clearTimeout(timers.get(n.id));timers.set(n.id,setTimeout(()=>{n.kind='note';col&&setDoc(doc(col,n.id),JSON.parse(JSON.stringify(n))).catch(err);if(d.f!=='body')nav()},600));return}
   if(d.tpl!==undefined&&e.type==='change'&&t.value){const n={id:id(),title:t.value+' — '+fd(today()),body:TPL[t.value],parent:null,icon:'📄',order:Date.now(),files:[]};save('note',n);sel.note=n.id;sel.edit=true;draw();return}
@@ -271,4 +273,5 @@ document.addEventListener('submit',e=>{const f=e.target;if(!f.closest('#pr'))ret
   else if(f.dataset.ask!==undefined){const q=fdt.get('q');if(q)ask(q)}});
 addEventListener('resize',()=>{clearTimeout(inT);inT=setTimeout(()=>user&&D.cfg&&nav(),150)});
 
+N=makeNotion({$,esc,id,list,D,save,saveQuiet,del,toast,draw:()=>draw(),upload:f=>upload(f),fd,today,TPL,cfg:()=>D.cfg||{},saveCfg:()=>saveCfg()});window.PR={importNotion:a=>N.importNotion(a),D};
 onAuthStateChanged(auth,u=>{if(u)start(u);else{stop();user=null;draw()}});
