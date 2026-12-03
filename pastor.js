@@ -3,7 +3,7 @@ import {getApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,doc,collection,setDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
-import {makeNotion} from './notion.js?v=p3';
+import {makeNotion} from './notion.js?v=p6';
 const app=getApp(),auth=getAuth(app),fs=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
